@@ -52,6 +52,10 @@ def analyze_am_logs(folder_path, output_csv="am_logs_analysis.csv"):
         pause_block_start = None
         total_pause_time = 0
         
+        workaxis_start = None
+        total_workaxis_time = 0
+        workaxis_count = 0
+        
         for line in read_lines(filepath):
             if 'Auto Process Pause' in line:
                 pause_block_start = parse_time(line)
@@ -122,6 +126,18 @@ def analyze_am_logs(folder_path, output_csv="am_logs_analysis.csv"):
                     total_laser_time += wait_time.total_seconds()
                     laser_count += 1
                 laser_start = None
+                
+            if '<Step：MoveWorkAxisDown_1stPosition>' in line:
+                if workaxis_start is None:
+                    workaxis_start = parse_time(line)
+                    
+            elif '<Step：FinishWorkAxisDown>' in line:
+                workaxis_end = parse_time(line)
+                if workaxis_start and workaxis_end:
+                    wait_time = workaxis_end - workaxis_start
+                    total_workaxis_time += wait_time.total_seconds()
+                    workaxis_count += 1
+                workaxis_start = None
 
         duration = "Not Found"
         if start_time and end_time:
@@ -140,7 +156,9 @@ def analyze_am_logs(folder_path, output_csv="am_logs_analysis.csv"):
             "總拍照次數": defect_count,
             "總拍照時長(秒)": int(total_defect_time) if total_defect_time > 0 else 0,
             "總雷射次數": laser_count,
-            "總雷射時長(秒)": int(total_laser_time) if total_laser_time > 0 else 0
+            "總雷射時長(秒)": int(total_laser_time) if total_laser_time > 0 else 0,
+            "總工作軸下降次數": workaxis_count,
+            "總工作軸下降時長(秒)": int(total_workaxis_time) if total_workaxis_time > 0 else 0
         })
         
     df = pd.DataFrame(results)

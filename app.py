@@ -25,9 +25,10 @@ def process_logs(uploaded_files):
     recoat_data = []
     defect_data = []
     laser_data = []
+    workaxis_data = []
     
     if not uploaded_files:
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0, 0
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0, 0
 
     def read_lines(file_obj):
         for raw_line in file_obj:
@@ -46,6 +47,7 @@ def process_logs(uploaded_files):
         recoat_start = None
         defect_start = None
         laser_start = None
+        workaxis_start = None
         
         for line in read_lines(file_obj):
             if 'Auto Process Start' in line:
@@ -138,6 +140,24 @@ def process_logs(uploaded_files):
                     })
                 laser_start = None
                 
+            if '<Step：MoveWorkAxisDown_1stPosition>' in line:
+                if workaxis_start is None:
+                    workaxis_start = parse_time(line)
+                    
+            elif '<Step：FinishWorkAxisDown>' in line:
+                workaxis_end = parse_time(line)
+                if workaxis_start and workaxis_end:
+                    wait_time = workaxis_end - workaxis_start
+                    workaxis_data.append({
+                        '檔案名稱': filename,
+                        '層數': len(workaxis_data) + 1,
+                        '開始時間': workaxis_start,
+                        '結束時間': workaxis_end,
+                        '耗時(秒)': int(wait_time.total_seconds()),
+                        '耗時': str(wait_time)
+                    })
+                workaxis_start = None
+                
     events.sort(key=lambda x: x['time'])
     
     task_count = 1
@@ -215,7 +235,7 @@ def process_logs(uploaded_files):
             state = None
             segment_start = None
             
-    return pd.DataFrame(results), pd.DataFrame(markers_results), pd.DataFrame(pause_data), pd.DataFrame(powder_wait_data), pd.DataFrame(recoat_data), pd.DataFrame(defect_data), pd.DataFrame(laser_data), len(uploaded_files), len(events) + len(pause_data) + len(powder_wait_data) + len(recoat_data) + len(defect_data) + len(laser_data)
+    return pd.DataFrame(results), pd.DataFrame(markers_results), pd.DataFrame(pause_data), pd.DataFrame(powder_wait_data), pd.DataFrame(recoat_data), pd.DataFrame(defect_data), pd.DataFrame(laser_data), pd.DataFrame(workaxis_data), len(uploaded_files), len(events) + len(pause_data) + len(powder_wait_data) + len(recoat_data) + len(defect_data) + len(laser_data) + len(workaxis_data)
 
 # === UI 介面設計 ===
 st.sidebar.title("⚙️ 設定")
@@ -227,7 +247,7 @@ uploaded_files = st.sidebar.file_uploader(
 
 if uploaded_files:
     with st.spinner(f"掃描並分析 {len(uploaded_files)} 個檔案中..."):
-        df, df_markers, df_pause, df_powder, df_recoat, df_defect, df_laser, total_files, total_events = process_logs(uploaded_files)
+        df, df_markers, df_pause, df_powder, df_recoat, df_defect, df_laser, df_workaxis, total_files, total_events = process_logs(uploaded_files)
         
     st.title("🖨️ AM 設備生產與停機時程可視化")
     st.success(f"🔍 掃描了 {total_files} 個檔案，共提取到 {total_events} 筆關鍵事件。")
@@ -503,6 +523,53 @@ if uploaded_files:
             st.success("🎉 所有雷射耗時皆在正常範圍內，無明顯離群值！")
     else:
         st.info("尚未偵測到雷射燒熔任務。")
+
+    st.markdown("---")
+    st.markdown("### ⬇️ 工作軸下降 (Work Axis Down) 紀錄")
+    if not df_workaxis.empty:
+        st.sidebar.markdown("---")
+        st.sidebar.subheader("⬇️ 工作軸統計")
+        st.sidebar.metric("🔽 總下降次數", len(df_workaxis))
+        st.sidebar.metric("⏳ 平均下降時間 (秒)", round(df_workaxis['耗時(秒)'].mean(), 1))
+        st.sidebar.metric("⏱️ 總下降時間 (時)", round(df_workaxis['耗時(秒)'].sum() / 3600, 2))
+
+        fig_workaxis = px.histogram(
+            df_workaxis, x="耗時(秒)", nbins=20,
+            title="工作軸下降耗時分布",
+            labels={'耗時(秒)': '耗時(秒)', 'count': '筆數'},
+            color_discrete_sequence=['#34495E']
+        )
+        fig_workaxis.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20))
+
+        fig_workaxis_trend = px.line(
+            df_workaxis.sort_values(by="開始時間"), x="開始時間", y="耗時(秒)",
+            title="工作軸下降耗時趨勢", markers=True,
+            labels={'開始時間': '發生時間', '耗時(秒)': '耗時(秒)'},
+            color_discrete_sequence=['#34495E']
+        )
+        fig_workaxis_trend.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20))
+
+        col1_w, col2_w = st.columns(2)
+        with col1_w:
+            st.plotly_chart(fig_workaxis_trend, use_container_width=True)
+        with col2_w:
+            st.plotly_chart(fig_workaxis, use_container_width=True)
+
+        Q1_w = df_workaxis['耗時(秒)'].quantile(0.25)
+        Q3_w = df_workaxis['耗時(秒)'].quantile(0.75)
+        IQR_w = Q3_w - Q1_w
+        threshold_w = Q3_w + 1.5 * IQR_w
+        
+        df_outliers_w = df_workaxis[df_workaxis['耗時(秒)'] > threshold_w].sort_values(by="耗時(秒)", ascending=False)
+        
+        if not df_outliers_w.empty:
+            st.warning(f"⚠️ 偵測到 {len(df_outliers_w)} 筆工作軸下降耗時明顯過長 (大於 {round(threshold_w, 1)} 秒) 的離群紀錄。")
+            st.markdown("**(此處列出明顯離群的紀錄，最多顯示前 100 筆。)**")
+            st.dataframe(df_outliers_w.head(100), use_container_width=True, hide_index=True)
+        else:
+            st.success("🎉 所有工作軸下降耗時皆在正常範圍內，無明顯離群值！")
+    else:
+        st.info("尚未偵測到工作軸下降任務。")
 
 else:
     st.title("🖨️ AM 設備生產與停機時程可視化")
