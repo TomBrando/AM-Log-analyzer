@@ -140,7 +140,7 @@ def process_logs(uploaded_files):
                     })
                 laser_start = None
                 
-            if '<Step：MoveWorkAxisDown_1stPosition>' in line:
+            if '<Step：3_Process_WorkingPlateDown>' in line:
                 if workaxis_start is None:
                     workaxis_start = parse_time(line)
                     
